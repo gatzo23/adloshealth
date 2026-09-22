@@ -129,6 +129,14 @@ class DatabaseHelper {
 
   Future<void> _ensureSchemaUpgrades(Database db) async {
     try {
+      // 0. Check is_favorite column in food_entries
+      final foodColumns = await db.rawQuery('PRAGMA table_info(food_entries)');
+      final hasFavorite = foodColumns.any((col) => col['name'] == 'is_favorite');
+      if (!hasFavorite) {
+        await db.execute('ALTER TABLE food_entries ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_food_favorite ON food_entries (is_favorite);');
+      }
+
       // 1. Check interval_hours column in medications
       final medColumns = await db.rawQuery('PRAGMA table_info(medications)');
       final hasInterval = medColumns.any((col) => col['name'] == 'interval_hours');
@@ -173,12 +181,16 @@ class DatabaseHelper {
         fat REAL NOT NULL DEFAULT 0,
         portion TEXT,
         notes TEXT,
+        is_favorite INTEGER NOT NULL DEFAULT 0,
         created TEXT NOT NULL,
         updated TEXT NOT NULL
       )
     ''');
     await db.execute('''
       CREATE INDEX idx_food_date ON food_entries (date, time);
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_food_favorite ON food_entries (is_favorite);
     ''');
 
     // 2. Medications Table
@@ -293,6 +305,63 @@ class DatabaseHelper {
     }
     final db = await instance.database;
     await db.delete('food_entries', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> toggleFoodEntryFavorite(String id, bool isFavorite) async {
+    final now = DateTime.now().toIso8601String();
+    if (kIsWeb) {
+      await _ensureWebLoaded();
+      if (_webFoodEntries.containsKey(id)) {
+        final current = _webFoodEntries[id]!;
+        _webFoodEntries[id] = current.copyWith(
+          isFavorite: isFavorite,
+          updated: now,
+        );
+        await _saveWebState();
+      }
+      return;
+    }
+    final db = await instance.database;
+    await db.update(
+      'food_entries',
+      {
+        'is_favorite': isFavorite ? 1 : 0,
+        'updated': now,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<List<FoodEntry>> getFavoriteFoodEntries() async {
+    if (kIsWeb) {
+      await _ensureWebLoaded();
+      final favs = _webFoodEntries.values.where((e) => e.isFavorite).toList();
+      favs.sort((a, b) => b.updated.compareTo(a.updated));
+      final Map<String, FoodEntry> unique = {};
+      for (final item in favs) {
+        final key = item.title.trim().toLowerCase();
+        if (!unique.containsKey(key)) {
+          unique[key] = item;
+        }
+      }
+      return unique.values.toList();
+    }
+    final db = await instance.database;
+    final maps = await db.query(
+      'food_entries',
+      where: 'is_favorite = 1',
+      orderBy: 'updated DESC, created DESC',
+    );
+    final Map<String, FoodEntry> unique = {};
+    for (final m in maps) {
+      final item = FoodEntry.fromMap(m);
+      final key = item.title.trim().toLowerCase();
+      if (!unique.containsKey(key)) {
+        unique[key] = item;
+      }
+    }
+    return unique.values.toList();
   }
 
   // ==================== MEDICATIONS CRUD ====================

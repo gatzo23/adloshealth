@@ -821,6 +821,114 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
     }
   }
 
+  void _toggleFavorite(FoodEntry entry) async {
+    final newStatus = !entry.isFavorite;
+    await DatabaseHelper.instance.toggleFoodEntryFavorite(entry.id, newStatus);
+    await _loadEntries();
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            newStatus
+                ? '⭐ "${entry.title}" als Favorit markiert.'
+                : 'Aus Favoriten entfernt: "${entry.title}".',
+          ),
+        ),
+      );
+    }
+  }
+
+  void _openFavoritesForMealType(String mealType) async {
+    final favs = await DatabaseHelper.instance.getFavoriteFoodEntries();
+    if (!mounted) return;
+    if (favs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Noch keine Favoriten vorhanden. Markiere eine Mahlzeit mit dem Stern ⭐!'),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1B26),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.star, color: Color(0xFFFFC107), size: 22),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Favorit auswählen',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20, color: Colors.white70),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: favs.length,
+                    separatorBuilder: (context, idx) => const Divider(height: 1, color: Color(0xFF2A2D40)),
+                    itemBuilder: (context, idx) {
+                      final f = favs[idx];
+                      return ListTile(
+                        leading: const Icon(Icons.star, color: Color(0xFFFFC107)),
+                        title: Text(f.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          [
+                            if (f.portion.isNotEmpty) f.portion,
+                            '${f.calories.toStringAsFixed(0)} kcal',
+                            if (f.protein > 0) 'P: ${f.protein.toStringAsFixed(1)}g',
+                            if (f.carbs > 0) 'K: ${f.carbs.toStringAsFixed(1)}g',
+                            if (f.fat > 0) 'F: ${f.fat.toStringAsFixed(1)}g',
+                          ].join(' • '),
+                          style: const TextStyle(fontSize: 12, color: Colors.white54),
+                        ),
+                        trailing: const Icon(Icons.add_circle_outline, color: Color(0xFF00D2FF)),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          final timeStr = '${TimeOfDay.now().hour.toString().padLeft(2, '0')}:${TimeOfDay.now().minute.toString().padLeft(2, '0')}';
+                          final prefilled = f.copyWith(
+                            id: DateTime.now().millisecondsSinceEpoch.toString(),
+                            date: widget.dateKey,
+                            time: timeStr,
+                            mealType: mealType,
+                            isFavorite: true,
+                            created: DateTime.now().toIso8601String(),
+                            updated: DateTime.now().toIso8601String(),
+                          );
+                          openAddEditDialogWithEntry(prefilled);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -967,6 +1075,11 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: accentColor),
                   ),
                 IconButton(
+                  icon: const Icon(Icons.star_rounded, size: 20, color: Color(0xFFFFC107)),
+                  tooltip: '$title aus Favoriten wählen',
+                  onPressed: () => _openFavoritesForMealType(mealType),
+                ),
+                IconButton(
                   icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF00D2FF)),
                   tooltip: '$title hinzufügen',
                   onPressed: () => _openAddEditDialog(null, mealType),
@@ -1007,6 +1120,19 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      IconButton(
+                        icon: Icon(
+                          item.isFavorite ? Icons.star : Icons.star_border,
+                          size: 20,
+                          color: item.isFavorite ? const Color(0xFFFFC107) : Colors.white38,
+                        ),
+                        tooltip: item.isFavorite ? 'Favorit entfernen' : 'Als Favorit markieren',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: () => _toggleFavorite(item),
+                      ),
+                      const SizedBox(width: 6),
                       Text(
                         '${item.calories.toStringAsFixed(0)} kcal',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white70),
@@ -1016,10 +1142,21 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                         icon: const Icon(Icons.more_vert, size: 18, color: Colors.white38),
                         color: const Color(0xFF242638),
                         onSelected: (val) {
+                          if (val == 'toggle_fav') _toggleFavorite(item);
                           if (val == 'edit') _openAddEditDialog(item);
                           if (val == 'delete') _deleteEntry(item);
                         },
                         itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'toggle_fav',
+                            child: Row(
+                              children: [
+                                Icon(item.isFavorite ? Icons.star_border : Icons.star, size: 16, color: const Color(0xFFFFC107)),
+                                const SizedBox(width: 8),
+                                Text(item.isFavorite ? 'Aus Favoriten entfernen' : 'Als Favorit speichern'),
+                              ],
+                            ),
+                          ),
                           const PopupMenuItem(
                             value: 'edit',
                             child: Row(children: [Icon(Icons.edit, size: 16), SizedBox(width: 8), Text('Bearbeiten')]),
@@ -1070,6 +1207,9 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
   late String _selectedMealType;
   TimeOfDay _selectedTime = TimeOfDay.now();
 
+  bool _isFavorite = false;
+  List<FoodEntry> _savedFavorites = [];
+
   List<FoodDatabaseItem> _searchResults = [];
   bool _isSearchingDb = false;
   Timer? _searchDebounce;
@@ -1084,6 +1224,7 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
     super.initState();
     if (widget.existingEntry != null) {
       final e = widget.existingEntry!;
+      _isFavorite = e.isFavorite;
       _titleController.text = e.title;
       _portionController.text = e.portion;
       _caloriesController.text = e.calories > 0 ? e.calories.toStringAsFixed(0) : '';
@@ -1107,6 +1248,121 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
     } else {
       _selectedMealType = widget.defaultMealType;
     }
+    _loadFavorites();
+  }
+
+  void _loadFavorites() async {
+    final favs = await DatabaseHelper.instance.getFavoriteFoodEntries();
+    if (mounted) {
+      setState(() => _savedFavorites = favs);
+    }
+  }
+
+  List<FoodEntry> get _matchingFavorites {
+    final q = _titleController.text.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return _savedFavorites.where((f) => f.title.toLowerCase().contains(q)).toList();
+  }
+
+  void _selectFavorite(FoodEntry fav) {
+    final grams = _extractNumber(fav.portion) ?? 100.0;
+    final factor = grams > 0 ? (100.0 / grams) : 1.0;
+    _baseCaloriesPer100g = fav.calories * factor;
+    _baseProteinPer100g = fav.protein * factor;
+    _baseCarbsPer100g = fav.carbs * factor;
+    _baseFatPer100g = fav.fat * factor;
+
+    setState(() {
+      _titleController.text = fav.title;
+      _portionController.text = fav.portion.isNotEmpty ? fav.portion : '${grams.toStringAsFixed(0)}g';
+      _caloriesController.text = fav.calories > 0 ? fav.calories.toStringAsFixed(0) : '';
+      _proteinController.text = fav.protein > 0 ? fav.protein.toStringAsFixed(1) : '';
+      _carbsController.text = fav.carbs > 0 ? fav.carbs.toStringAsFixed(1) : '';
+      _fatController.text = fav.fat > 0 ? fav.fat.toStringAsFixed(1) : '';
+      _notesController.text = fav.notes;
+      _selectedMealType = fav.mealType;
+      _isFavorite = true;
+      _searchResults = [];
+    });
+  }
+
+  void _showFavoritesPicker() async {
+    final favs = await DatabaseHelper.instance.getFavoriteFoodEntries();
+    if (!mounted) return;
+    if (favs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Noch keine Favoriten gespeichert. Markiere eine Mahlzeit mit dem Stern ⭐!'),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1B26),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.star, color: Color(0xFFFFC107), size: 22),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Meine Favoriten',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20, color: Colors.white70),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: favs.length,
+                    separatorBuilder: (context, idx) => const Divider(height: 1, color: Color(0xFF2A2D40)),
+                    itemBuilder: (context, idx) {
+                      final f = favs[idx];
+                      return ListTile(
+                        leading: const Icon(Icons.star, color: Color(0xFFFFC107)),
+                        title: Text(f.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          [
+                            if (f.portion.isNotEmpty) f.portion,
+                            '${f.calories.toStringAsFixed(0)} kcal',
+                            if (f.protein > 0) 'P: ${f.protein.toStringAsFixed(1)}g',
+                            if (f.carbs > 0) 'K: ${f.carbs.toStringAsFixed(1)}g',
+                            if (f.fat > 0) 'F: ${f.fat.toStringAsFixed(1)}g',
+                          ].join(' • '),
+                          style: const TextStyle(fontSize: 12, color: Colors.white54),
+                        ),
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white30),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _selectFavorite(f);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -1350,6 +1606,7 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
       carbs: double.tryParse(_carbsController.text.replaceAll(',', '.')) ?? 0.0,
       fat: double.tryParse(_fatController.text.replaceAll(',', '.')) ?? 0.0,
       notes: _notesController.text.trim(),
+      isFavorite: _isFavorite,
       created: widget.existingEntry?.created ?? now,
       updated: now,
     );
@@ -1377,12 +1634,35 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  widget.existingEntry == null ? 'Nahrung eintragen' : 'Eintrag bearbeiten',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          widget.existingEntry == null ? 'Nahrung eintragen' : 'Eintrag bearbeiten',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          _isFavorite ? Icons.star : Icons.star_border,
+                          color: _isFavorite ? const Color(0xFFFFC107) : Colors.white60,
+                          size: 24,
+                        ),
+                        tooltip: _isFavorite ? 'Favorit (Klicken zum Entfernen)' : 'Als Favorit markieren',
+                        onPressed: () => setState(() => _isFavorite = !_isFavorite),
+                      ),
+                    ],
+                  ),
                 ),
                 Row(
                   children: [
+                    IconButton(
+                      icon: const Icon(Icons.star_rounded, color: Color(0xFFFFC107)),
+                      tooltip: 'Aus Favoriten wählen',
+                      onPressed: _showFavoritesPicker,
+                    ),
                     IconButton(
                       icon: const Icon(Icons.qr_code_scanner, color: Color(0xFF10B981)),
                       tooltip: 'Barcode scannen',
@@ -1435,32 +1715,68 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
-            // Live Search Suggestions List
-            if (_searchResults.isNotEmpty)
+            // Live Search Suggestions & Favorites List
+            if (_matchingFavorites.isNotEmpty || _searchResults.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(top: 6),
-                constraints: const BoxConstraints(maxHeight: 180),
+                constraints: const BoxConstraints(maxHeight: 200),
                 decoration: BoxDecoration(
                   color: const Color(0xFF242638),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFF33364D)),
                 ),
-                child: ListView.separated(
+                child: ListView(
                   shrinkWrap: true,
-                  itemCount: _searchResults.length,
-                  separatorBuilder: (context, idx) => const Divider(height: 1, color: Color(0xFF2A2D40)),
-                  itemBuilder: (context, idx) {
-                    final item = _searchResults[idx];
-                    return ListTile(
-                      dense: true,
-                      title: Text(item.displayName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                      subtitle: Text(
-                        '${item.caloriesPer100g.toStringAsFixed(0)} kcal • P: ${item.proteinPer100g.toStringAsFixed(1)}g • K: ${item.carbsPer100g.toStringAsFixed(1)}g • F: ${item.fatPer100g.toStringAsFixed(1)}g',
-                        style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  children: [
+                    for (final fav in _matchingFavorites)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.star, color: Color(0xFFFFC107), size: 18),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                fav.title,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFFFD54F)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFC107).withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text('Favorit', style: TextStyle(fontSize: 9, color: Color(0xFFFFC107), fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          [
+                            if (fav.portion.isNotEmpty) fav.portion,
+                            '${fav.calories.toStringAsFixed(0)} kcal',
+                            if (fav.protein > 0) 'P: ${fav.protein.toStringAsFixed(1)}g',
+                            if (fav.carbs > 0) 'K: ${fav.carbs.toStringAsFixed(1)}g',
+                            if (fav.fat > 0) 'F: ${fav.fat.toStringAsFixed(1)}g',
+                          ].join(' • '),
+                          style: const TextStyle(fontSize: 11, color: Colors.white70),
+                        ),
+                        onTap: () => _selectFavorite(fav),
                       ),
-                      onTap: () => _selectSearchResult(item),
-                    );
-                  },
+                    if (_matchingFavorites.isNotEmpty && _searchResults.isNotEmpty)
+                      const Divider(height: 1, color: Color(0xFF33364D)),
+                    for (final item in _searchResults)
+                      ListTile(
+                        dense: true,
+                        title: Text(item.displayName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        subtitle: Text(
+                          '${item.caloriesPer100g.toStringAsFixed(0)} kcal • P: ${item.proteinPer100g.toStringAsFixed(1)}g • K: ${item.carbsPer100g.toStringAsFixed(1)}g • F: ${item.fatPer100g.toStringAsFixed(1)}g',
+                          style: const TextStyle(fontSize: 11, color: Colors.white54),
+                        ),
+                        onTap: () => _selectSearchResult(item),
+                      ),
+                  ],
                 ),
               ),
             const SizedBox(height: 12),

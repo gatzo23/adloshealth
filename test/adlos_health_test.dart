@@ -28,14 +28,36 @@ void main() {
       final map = entry.toMap();
       expect(map['title'], 'Hähnchen mit Reis');
       expect(map['calories'], 550.0);
+      expect(map['is_favorite'], 0);
 
       final fromMap = FoodEntry.fromMap(map);
       expect(fromMap.title, 'Hähnchen mit Reis');
       expect(fromMap.protein, 45.0);
+      expect(fromMap.isFavorite, false);
 
-      final updated = entry.copyWith(calories: 600);
+      final updated = entry.copyWith(calories: 600, isFavorite: true);
       expect(updated.calories, 600.0);
       expect(updated.title, 'Hähnchen mit Reis');
+      expect(updated.isFavorite, true);
+
+      final favMap = updated.toMap();
+      expect(favMap['is_favorite'], 1);
+      final fromFavMap = FoodEntry.fromMap(favMap);
+      expect(fromFavMap.isFavorite, true);
+    });
+
+    test('FoodEntry handles boolean and numeric is_favorite values correctly', () {
+      final fromBool = FoodEntry.fromMap({'id': '1', 'title': 'Apfel', 'is_favorite': true});
+      expect(fromBool.isFavorite, true);
+
+      final fromInt = FoodEntry.fromMap({'id': '2', 'title': 'Banane', 'is_favorite': 1});
+      expect(fromInt.isFavorite, true);
+
+      final fromZero = FoodEntry.fromMap({'id': '3', 'title': 'Brot', 'is_favorite': 0});
+      expect(fromZero.isFavorite, false);
+
+      final fromNull = FoodEntry.fromMap({'id': '4', 'title': 'Wasser'});
+      expect(fromNull.isFavorite, false);
     });
 
     test('Medication serialization and copyWith', () {

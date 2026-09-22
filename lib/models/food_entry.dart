@@ -10,6 +10,7 @@ class FoodEntry {
   final double fat; // g
   final String portion; // z.B. "100g", "1 Portion"
   final String notes;
+  final bool isFavorite;
   final String created;
   final String updated;
 
@@ -25,6 +26,7 @@ class FoodEntry {
     this.fat = 0.0,
     this.portion = '',
     this.notes = '',
+    this.isFavorite = false,
     required this.created,
     required this.updated,
   });
@@ -42,6 +44,7 @@ class FoodEntry {
       'fat': fat,
       'portion': portion,
       'notes': notes,
+      'is_favorite': isFavorite ? 1 : 0,
       'created': created,
       'updated': updated,
     };
@@ -60,6 +63,9 @@ class FoodEntry {
       fat: (map['fat'] as num?)?.toDouble() ?? 0.0,
       portion: map['portion']?.toString() ?? '',
       notes: map['notes']?.toString() ?? '',
+      isFavorite: (map['is_favorite'] is bool
+          ? (map['is_favorite'] as bool)
+          : ((map['is_favorite'] as num?)?.toInt() == 1)),
       created: map['created']?.toString() ?? '',
       updated: map['updated']?.toString() ?? '',
     );
@@ -77,6 +83,7 @@ class FoodEntry {
     double? fat,
     String? portion,
     String? notes,
+    bool? isFavorite,
     String? created,
     String? updated,
   }) {
@@ -92,6 +99,7 @@ class FoodEntry {
       fat: fat ?? this.fat,
       portion: portion ?? this.portion,
       notes: notes ?? this.notes,
+      isFavorite: isFavorite ?? this.isFavorite,
       created: created ?? this.created,
       updated: updated ?? this.updated,
     );
