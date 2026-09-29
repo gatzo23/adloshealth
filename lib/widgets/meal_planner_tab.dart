@@ -63,6 +63,11 @@ class MealPlannerTabState extends State<MealPlannerTab> {
     await MealAiService.saveProfile(newProfile);
   }
 
+  /// Öffentliche Methode zum Neuladen der Plandaten bei Synchronisation
+  void reload() {
+    _loadInitialData();
+  }
+
   /// Öffentliche Methode, um von der AppBar aus aufgerufen werden zu können
   void showAiPromptDialog() {
     final promptController = TextEditingController(

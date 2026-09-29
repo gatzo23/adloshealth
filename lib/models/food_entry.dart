@@ -104,4 +104,11 @@ class FoodEntry {
       updated: updated ?? this.updated,
     );
   }
+
+  bool get isAiEstimated =>
+      notes.contains('KI-Schätzung') ||
+      notes.contains('✨ KI') ||
+      notes.contains('KI-generiert') ||
+      notes.contains('[KI]');
 }
+

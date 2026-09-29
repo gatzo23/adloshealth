@@ -19,6 +19,7 @@ class DatabaseHelper {
   static final Map<String, Medication> _webMedications = {};
   static final Map<String, MedicationLog> _webMedicationLogs = {};
   static final Map<String, MedicationReminder> _webMedicationReminders = {};
+  static final Map<String, Map<String, dynamic>> _webSyncDeletions = {};
   static bool _webLoaded = false;
 
   DatabaseHelper._init();
@@ -71,6 +72,17 @@ class DatabaseHelper {
           }
         }
       }
+
+      final delJson = prefs.getString('adlos_health_sync_deletions_web');
+      if (delJson != null && delJson.isNotEmpty) {
+        final List list = jsonDecode(delJson);
+        for (final item in list) {
+          if (item is Map<String, dynamic>) {
+            final key = '${item['table_name']}_${item['id']}';
+            _webSyncDeletions[key] = item;
+          }
+        }
+      }
     } catch (e) {
       debugPrint("Error loading web storage: $e");
     }
@@ -91,6 +103,9 @@ class DatabaseHelper {
 
       final remList = _webMedicationReminders.values.map((e) => e.toMap()).toList();
       await prefs.setString('adlos_health_reminders_web', jsonEncode(remList));
+
+      final delList = _webSyncDeletions.values.toList();
+      await prefs.setString('adlos_health_sync_deletions_web', jsonEncode(delList));
     } catch (e) {
       debugPrint("Error saving web storage: $e");
     }
@@ -160,6 +175,19 @@ class DatabaseHelper {
       ''');
       await db.execute('''
         CREATE INDEX IF NOT EXISTS idx_med_rem_scheduled ON medication_reminders (is_sent, scheduled_for);
+      ''');
+
+      // 3. Ensure sync_deletions table exists for synchronization of deletions
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sync_deletions (
+          id TEXT NOT NULL,
+          table_name TEXT NOT NULL,
+          deleted_at TEXT NOT NULL,
+          PRIMARY KEY (id, table_name)
+        )
+      ''');
+      await db.execute('''
+        CREATE INDEX IF NOT EXISTS idx_sync_deletions_at ON sync_deletions (deleted_at);
       ''');
     } catch (e) {
       debugPrint("DB upgrade warning: $e");
@@ -244,6 +272,19 @@ class DatabaseHelper {
     await db.execute('''
       CREATE INDEX idx_med_rem_scheduled ON medication_reminders (is_sent, scheduled_for);
     ''');
+
+    // 5. Sync Deletions Table
+    await db.execute('''
+      CREATE TABLE sync_deletions (
+        id TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        PRIMARY KEY (id, table_name)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_sync_deletions_at ON sync_deletions (deleted_at);
+    ''');
   }
 
   // ==================== FOOD ENTRIES CRUD ====================
@@ -252,6 +293,7 @@ class DatabaseHelper {
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webFoodEntries[entry.id] = entry;
+      _webSyncDeletions.remove('food_entries_${entry.id}');
       await _saveWebState();
       return;
     }
@@ -261,6 +303,7 @@ class DatabaseHelper {
       entry.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    await db.delete('sync_deletions', where: 'id = ? AND table_name = ?', whereArgs: [entry.id, 'food_entries']);
   }
 
   Future<List<FoodEntry>> getFoodEntriesForDate(String date) async {
@@ -297,14 +340,21 @@ class DatabaseHelper {
   }
 
   Future<void> deleteFoodEntry(String id) async {
+    final now = DateTime.now().toIso8601String();
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webFoodEntries.remove(id);
+      _webSyncDeletions['food_entries_$id'] = {'id': id, 'table_name': 'food_entries', 'deleted_at': now};
       await _saveWebState();
       return;
     }
     final db = await instance.database;
     await db.delete('food_entries', where: 'id = ?', whereArgs: [id]);
+    await db.insert(
+      'sync_deletions',
+      {'id': id, 'table_name': 'food_entries', 'deleted_at': now},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> toggleFoodEntryFavorite(String id, bool isFavorite) async {
@@ -370,6 +420,7 @@ class DatabaseHelper {
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedications[med.id] = med;
+      _webSyncDeletions.remove('medications_${med.id}');
       await _saveWebState();
       return;
     }
@@ -379,6 +430,7 @@ class DatabaseHelper {
       med.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    await db.delete('sync_deletions', where: 'id = ? AND table_name = ?', whereArgs: [med.id, 'medications']);
   }
 
   Future<List<Medication>> getActiveMedications() async {
@@ -413,14 +465,21 @@ class DatabaseHelper {
   }
 
   Future<void> deleteMedication(String id) async {
+    final now = DateTime.now().toIso8601String();
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedications.remove(id);
+      _webSyncDeletions['medications_$id'] = {'id': id, 'table_name': 'medications', 'deleted_at': now};
       await _saveWebState();
       return;
     }
     final db = await instance.database;
     await db.delete('medications', where: 'id = ?', whereArgs: [id]);
+    await db.insert(
+      'sync_deletions',
+      {'id': id, 'table_name': 'medications', 'deleted_at': now},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   // ==================== MEDICATION LOGS CRUD ====================
@@ -429,6 +488,7 @@ class DatabaseHelper {
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedicationLogs[log.id] = log;
+      _webSyncDeletions.remove('medication_logs_${log.id}');
       await _saveWebState();
       return;
     }
@@ -438,6 +498,7 @@ class DatabaseHelper {
       log.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    await db.delete('sync_deletions', where: 'id = ? AND table_name = ?', whereArgs: [log.id, 'medication_logs']);
   }
 
   Future<List<MedicationLog>> getMedicationLogsForDate(String date) async {
@@ -471,26 +532,40 @@ class DatabaseHelper {
       );
       await insertOrUpdateMedicationLog(log);
     } else {
+      final now = DateTime.now().toIso8601String();
       if (kIsWeb) {
         await _ensureWebLoaded();
         _webMedicationLogs.remove(logId);
+        _webSyncDeletions['medication_logs_$logId'] = {'id': logId, 'table_name': 'medication_logs', 'deleted_at': now};
         await _saveWebState();
         return;
       }
       final db = await instance.database;
       await db.delete('medication_logs', where: 'id = ?', whereArgs: [logId]);
+      await db.insert(
+        'sync_deletions',
+        {'id': logId, 'table_name': 'medication_logs', 'deleted_at': now},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
   Future<void> deleteMedicationLog(String id) async {
+    final now = DateTime.now().toIso8601String();
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedicationLogs.remove(id);
+      _webSyncDeletions['medication_logs_$id'] = {'id': id, 'table_name': 'medication_logs', 'deleted_at': now};
       await _saveWebState();
       return;
     }
     final db = await instance.database;
     await db.delete('medication_logs', where: 'id = ?', whereArgs: [id]);
+    await db.insert(
+      'sync_deletions',
+      {'id': id, 'table_name': 'medication_logs', 'deleted_at': now},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   // ==================== MEDICATION REMINDERS CRUD ====================
@@ -499,6 +574,7 @@ class DatabaseHelper {
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedicationReminders[reminder.id] = reminder;
+      _webSyncDeletions.remove('medication_reminders_${reminder.id}');
       await _saveWebState();
       return;
     }
@@ -508,6 +584,7 @@ class DatabaseHelper {
       reminder.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    await db.delete('sync_deletions', where: 'id = ? AND table_name = ?', whereArgs: [reminder.id, 'medication_reminders']);
   }
 
   Future<List<MedicationReminder>> getPendingReminders() async {
@@ -584,13 +661,349 @@ class DatabaseHelper {
   }
 
   Future<void> deleteReminder(String id) async {
+    final now = DateTime.now().toIso8601String();
     if (kIsWeb) {
       await _ensureWebLoaded();
       _webMedicationReminders.remove(id);
+      _webSyncDeletions['medication_reminders_$id'] = {'id': id, 'table_name': 'medication_reminders', 'deleted_at': now};
       await _saveWebState();
       return;
     }
     final db = await instance.database;
     await db.delete('medication_reminders', where: 'id = ?', whereArgs: [id]);
+    await db.insert(
+      'sync_deletions',
+      {'id': id, 'table_name': 'medication_reminders', 'deleted_at': now},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // ==================== FULL DATABASE EXPORT & IMPORT (LOCAL SYNC) ====================
+
+  Future<Map<String, dynamic>> exportFullDatabaseJson({String? since}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final profileJson = prefs.getString('adlos_nutrition_profile');
+    final activePlanJson = prefs.getString('adlos_active_meal_plan');
+
+    if (kIsWeb) {
+      await _ensureWebLoaded();
+      final delList = _webSyncDeletions.values.where((d) {
+        if (since == null) return true;
+        final delAt = d['deleted_at']?.toString() ?? '';
+        return delAt.compareTo(since) > 0;
+      }).toList();
+
+      return {
+        'version': 1,
+        'source': 'adloshealth',
+        'is_full_sync': since == null,
+        'exported_at': DateTime.now().toIso8601String(),
+        'food_entries': _webFoodEntries.values.map((e) => e.toMap()).toList(),
+        'medications': _webMedications.values.map((m) => m.toMap()).toList(),
+        'medication_logs': _webMedicationLogs.values.map((l) => l.toMap()).toList(),
+        'medication_reminders': _webMedicationReminders.values.map((r) => r.toMap()).toList(),
+        'deleted_records': delList,
+        'nutrition_profile': profileJson,
+        'active_meal_plan': activePlanJson,
+      };
+    }
+
+    final db = await instance.database;
+    final foodMaps = await db.query(
+      'food_entries',
+      where: since != null ? 'updated > ?' : null,
+      whereArgs: since != null ? [since] : null,
+    );
+    final medMaps = await db.query(
+      'medications',
+      where: since != null ? 'updated > ?' : null,
+      whereArgs: since != null ? [since] : null,
+    );
+    final logMaps = await db.query(
+      'medication_logs',
+      where: since != null ? 'created > ?' : null,
+      whereArgs: since != null ? [since] : null,
+    );
+    final remMaps = await db.query(
+      'medication_reminders',
+      where: since != null ? 'created > ?' : null,
+      whereArgs: since != null ? [since] : null,
+    );
+    final delMaps = await db.query(
+      'sync_deletions',
+      where: since != null ? 'deleted_at > ?' : null,
+      whereArgs: since != null ? [since] : null,
+    );
+
+    return {
+      'version': 1,
+      'source': 'adloshealth',
+      'is_full_sync': since == null,
+      'exported_at': DateTime.now().toIso8601String(),
+      'food_entries': foodMaps,
+      'medications': medMaps,
+      'medication_logs': logMaps,
+      'medication_reminders': remMaps,
+      'deleted_records': delMaps,
+      'nutrition_profile': profileJson,
+      'active_meal_plan': activePlanJson,
+    };
+  }
+
+  Future<int> importFullDatabaseJson(Map<String, dynamic> data) async {
+    int count = 0;
+    final prefs = await SharedPreferences.getInstance();
+
+    if (data['nutrition_profile'] != null) {
+      await prefs.setString('adlos_nutrition_profile', data['nutrition_profile'].toString());
+    }
+    if (data['active_meal_plan'] != null) {
+      await prefs.setString('adlos_active_meal_plan', data['active_meal_plan'].toString());
+    }
+
+    if (kIsWeb) {
+      await _ensureWebLoaded();
+      final deleted = data['deleted_records'] as List? ?? [];
+      for (final item in deleted) {
+        if (item is Map<String, dynamic>) {
+          final id = item['id']?.toString();
+          final table = item['table_name']?.toString();
+          if (id != null) {
+            if (table == 'food_entries' && _webFoodEntries.remove(id) != null) count++;
+            if (table == 'medications' && _webMedications.remove(id) != null) count++;
+            if (table == 'medication_logs' && _webMedicationLogs.remove(id) != null) count++;
+            if (table == 'medication_reminders' && _webMedicationReminders.remove(id) != null) count++;
+          }
+        }
+      }
+
+      final foods = data['food_entries'] as List? ?? [];
+      if (data['is_full_sync'] == true) {
+        final incomingFoodIds = foods.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).toSet();
+        final toRemove = _webFoodEntries.keys.where((k) => !incomingFoodIds.contains(k)).toList();
+        for (final k in toRemove) {
+          _webFoodEntries.remove(k);
+          count++;
+        }
+      }
+      for (final item in foods) {
+        if (item is Map<String, dynamic>) {
+          final entry = FoodEntry.fromMap(item);
+          _webFoodEntries[entry.id] = entry;
+          count++;
+        }
+      }
+
+      final meds = data['medications'] as List? ?? [];
+      if (data['is_full_sync'] == true) {
+        final incomingMedIds = meds.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).toSet();
+        final toRemove = _webMedications.keys.where((k) => !incomingMedIds.contains(k)).toList();
+        for (final k in toRemove) {
+          _webMedications.remove(k);
+          count++;
+        }
+      }
+      for (final item in meds) {
+        if (item is Map<String, dynamic>) {
+          final med = Medication.fromMap(item);
+          _webMedications[med.id] = med;
+          count++;
+        }
+      }
+
+      final logs = data['medication_logs'] as List? ?? [];
+      if (data['is_full_sync'] == true) {
+        final incomingLogIds = logs.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).toSet();
+        final toRemove = _webMedicationLogs.keys.where((k) => !incomingLogIds.contains(k)).toList();
+        for (final k in toRemove) {
+          _webMedicationLogs.remove(k);
+          count++;
+        }
+      }
+      for (final item in logs) {
+        if (item is Map<String, dynamic>) {
+          final log = MedicationLog.fromMap(item);
+          _webMedicationLogs[log.id] = log;
+          count++;
+        }
+      }
+
+      final rems = data['medication_reminders'] as List? ?? [];
+      if (data['is_full_sync'] == true) {
+        final incomingRemIds = rems.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).toSet();
+        final toRemove = _webMedicationReminders.keys.where((k) => !incomingRemIds.contains(k)).toList();
+        for (final k in toRemove) {
+          _webMedicationReminders.remove(k);
+          count++;
+        }
+      }
+      for (final item in rems) {
+        if (item is Map<String, dynamic>) {
+          final rem = MedicationReminder.fromMap(item);
+          _webMedicationReminders[rem.id] = rem;
+          count++;
+        }
+      }
+
+      await _saveWebState();
+      await prefs.setString('adlos_last_synced_at', DateTime.now().toIso8601String());
+      return count;
+    }
+
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      // 1. Process deleted records (tombstones)
+      final deleted = data['deleted_records'] as List? ?? [];
+      for (final item in deleted) {
+        if (item is Map<String, dynamic>) {
+          final id = item['id']?.toString();
+          final table = item['table_name']?.toString();
+          if (id != null && table != null) {
+            if (const ['food_entries', 'medications', 'medication_logs', 'medication_reminders'].contains(table)) {
+              final delCount = await txn.delete(table, where: 'id = ?', whereArgs: [id]);
+              if (delCount > 0) count += delCount;
+            }
+          }
+        }
+      }
+
+      final foods = data['food_entries'] as List? ?? [];
+      final meds = data['medications'] as List? ?? [];
+      final logs = data['medication_logs'] as List? ?? [];
+      final rems = data['medication_reminders'] as List? ?? [];
+
+      // 2. Full Sync Reconciliation (delete records on Desktop that are no longer on Smartphone)
+      if (data['is_full_sync'] == true) {
+        // Food Entries
+        final incomingFoodIds = foods.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).whereType<String>().toSet();
+        final existingFoods = await txn.query('food_entries', columns: ['id']);
+        for (final row in existingFoods) {
+          final id = row['id']?.toString();
+          if (id != null && !incomingFoodIds.contains(id)) {
+            final del = await txn.delete('food_entries', where: 'id = ?', whereArgs: [id]);
+            if (del > 0) count += del;
+          }
+        }
+
+        // Medications
+        final incomingMedIds = meds.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).whereType<String>().toSet();
+        final existingMeds = await txn.query('medications', columns: ['id']);
+        for (final row in existingMeds) {
+          final id = row['id']?.toString();
+          if (id != null && !incomingMedIds.contains(id)) {
+            final del = await txn.delete('medications', where: 'id = ?', whereArgs: [id]);
+            if (del > 0) count += del;
+          }
+        }
+
+        // Medication Logs
+        final incomingLogIds = logs.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).whereType<String>().toSet();
+        final existingLogs = await txn.query('medication_logs', columns: ['id']);
+        for (final row in existingLogs) {
+          final id = row['id']?.toString();
+          if (id != null && !incomingLogIds.contains(id)) {
+            final del = await txn.delete('medication_logs', where: 'id = ?', whereArgs: [id]);
+            if (del > 0) count += del;
+          }
+        }
+
+        // Medication Reminders
+        final incomingRemIds = rems.whereType<Map<String, dynamic>>().map((e) => e['id']?.toString()).whereType<String>().toSet();
+        final existingRems = await txn.query('medication_reminders', columns: ['id']);
+        for (final row in existingRems) {
+          final id = row['id']?.toString();
+          if (id != null && !incomingRemIds.contains(id)) {
+            final del = await txn.delete('medication_reminders', where: 'id = ?', whereArgs: [id]);
+            if (del > 0) count += del;
+          }
+        }
+      }
+
+      // 3. Upsert active records
+      for (final item in foods) {
+        if (item is Map<String, dynamic>) {
+          await txn.insert(
+            'food_entries',
+            item,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          count++;
+        }
+      }
+      for (final item in meds) {
+        if (item is Map<String, dynamic>) {
+          await txn.insert(
+            'medications',
+            item,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          count++;
+        }
+      }
+      for (final item in logs) {
+        if (item is Map<String, dynamic>) {
+          await txn.insert(
+            'medication_logs',
+            item,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          count++;
+        }
+      }
+      for (final item in rems) {
+        if (item is Map<String, dynamic>) {
+          await txn.insert(
+            'medication_reminders',
+            item,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          count++;
+        }
+      }
+    });
+
+    await prefs.setString('adlos_last_synced_at', DateTime.now().toIso8601String());
+    return count;
+  }
+
+  Future<String?> getLastSyncedAt() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('adlos_last_synced_at');
+  }
+
+  Future<String> getLatestModificationTimestamp() async {
+    if (kIsWeb) {
+      await _ensureWebLoaded();
+      String latest = '';
+      for (final f in _webFoodEntries.values) {
+        if (f.updated.compareTo(latest) > 0) latest = f.updated;
+      }
+      for (final m in _webMedications.values) {
+        if (m.updated.compareTo(latest) > 0) latest = m.updated;
+      }
+      for (final d in _webSyncDeletions.values) {
+        final delAt = d['deleted_at']?.toString() ?? '';
+        if (delAt.compareTo(latest) > 0) latest = delAt;
+      }
+      return latest.isNotEmpty ? latest : DateTime.now().toIso8601String();
+    }
+    final db = await instance.database;
+    final f = await db.rawQuery('SELECT MAX(updated) as max_u FROM food_entries');
+    final m = await db.rawQuery('SELECT MAX(updated) as max_u FROM medications');
+    final l = await db.rawQuery('SELECT MAX(created) as max_u FROM medication_logs');
+    final d = await db.rawQuery('SELECT MAX(deleted_at) as max_u FROM sync_deletions');
+
+    String maxU = '';
+    final fu = f.firstOrNull?['max_u']?.toString() ?? '';
+    final mu = m.firstOrNull?['max_u']?.toString() ?? '';
+    final lu = l.firstOrNull?['max_u']?.toString() ?? '';
+    final du = d.firstOrNull?['max_u']?.toString() ?? '';
+
+    if (fu.compareTo(maxU) > 0) maxU = fu;
+    if (mu.compareTo(maxU) > 0) maxU = mu;
+    if (lu.compareTo(maxU) > 0) maxU = lu;
+    if (du.compareTo(maxU) > 0) maxU = du;
+
+    return maxU.isNotEmpty ? maxU : DateTime.now().toIso8601String();
   }
 }

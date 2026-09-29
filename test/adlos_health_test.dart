@@ -114,5 +114,43 @@ void main() {
       expect(match.caloriesPer100g, greaterThan(50));
       expect(match.proteinPer100g, greaterThan(0));
     });
+
+    test('FoodEntry.isAiEstimated returns true when notes indicate AI estimation', () {
+      final normal = FoodEntry(
+        id: '1',
+        date: '2026-09-28',
+        time: '08:00',
+        mealType: 'breakfast',
+        title: 'Brot mit Butter',
+        notes: 'Selbst geschmiert',
+        created: '',
+        updated: '',
+      );
+      expect(normal.isAiEstimated, false);
+
+      final aiText = FoodEntry(
+        id: '2',
+        date: '2026-09-28',
+        time: '08:00',
+        mealType: 'breakfast',
+        title: 'Drei Leberwurstbrote',
+        notes: '✨ KI-Schätzung: 3 Brote mit Leberwurst',
+        created: '',
+        updated: '',
+      );
+      expect(aiText.isAiEstimated, true);
+
+      final aiPhoto = FoodEntry(
+        id: '3',
+        date: '2026-09-28',
+        time: '12:00',
+        mealType: 'lunch',
+        title: 'Pasta',
+        notes: '✨ KI-Schätzung (Foto): Teller Pasta',
+        created: '',
+        updated: '',
+      );
+      expect(aiPhoto.isAiEstimated, true);
+    });
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,13 +12,24 @@ import 'models/medication_log.dart';
 import 'services/adlos_bot_service.dart';
 import 'services/ai_nutrition_service.dart';
 import 'services/food_database_service.dart';
+import 'services/local_sync_service.dart';
 import 'widgets/adlos_pairing_dialog.dart';
 import 'widgets/barcode_scanner_dialog.dart';
+import 'widgets/desktop_sync_dialog.dart';
 import 'widgets/meal_planner_tab.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: Color(0xFF161722),
+    systemNavigationBarIconBrightness: Brightness.light,
+    systemNavigationBarDividerColor: Colors.transparent,
+  ));
   await AdlosBotService.instance.init();
+  await LocalSyncService.instance.init();
   runApp(const AdlosHealthApp());
 }
 
@@ -53,6 +65,13 @@ class AdlosHealthApp extends StatelessWidget {
         appBarTheme: const AppBarTheme(
           backgroundColor: Color(0xFF12131A),
           elevation: 0,
+          scrolledUnderElevation: 0,
+          surfaceTintColor: Colors.transparent,
+          systemOverlayStyle: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+          ),
           centerTitle: false,
           titleTextStyle: TextStyle(
             color: Colors.white,
@@ -78,6 +97,30 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   DateTime _selectedDate = DateTime.now();
   final GlobalKey<_FoodTrackerTabState> _foodTabKey = GlobalKey<_FoodTrackerTabState>();
   final GlobalKey<MealPlannerTabState> _mealPlannerKey = GlobalKey<MealPlannerTabState>();
+  final GlobalKey<_MedicationTrackerTabState> _medTabKey = GlobalKey<_MedicationTrackerTabState>();
+  final GlobalKey<_HistoryTabState> _historyTabKey = GlobalKey<_HistoryTabState>();
+
+  @override
+  void initState() {
+    super.initState();
+    LocalSyncService.instance.syncEventNotifier.addListener(_onSyncEvent);
+  }
+
+  @override
+  void dispose() {
+    LocalSyncService.instance.syncEventNotifier.removeListener(_onSyncEvent);
+    super.dispose();
+  }
+
+  void _onSyncEvent() {
+    if (mounted) {
+      _foodTabKey.currentState?.reload();
+      _medTabKey.currentState?.reload();
+      _historyTabKey.currentState?.reload();
+      _mealPlannerKey.currentState?.reload();
+      setState(() {});
+    }
+  }
 
   void _changeDate(int offsetDays) {
     setState(() {
@@ -307,99 +350,215 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: const Color(0xFF12131A),
+        titleSpacing: 12,
+        systemOverlayStyle: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          statusBarBrightness: Brightness.dark,
+          systemNavigationBarColor: Color(0xFF161722),
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarDividerColor: Colors.transparent,
+        ),
         title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [Color(0xFF6366F1), Color(0xFF00D2FF)],
                 ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.bolt, color: Colors.white, size: 20),
+              child: const Icon(Icons.bolt, color: Colors.white, size: 18),
             ),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Adlos Health', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-                Text(
-                  _selectedTab == 0
-                      ? 'Ernährungstracking'
-                      : _selectedTab == 1
-                          ? 'Medizineinnahme'
-                          : _selectedTab == 2
-                              ? 'Verlauf & Übersicht'
-                              : 'Essens- & Wochenplan',
-                  style: const TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.normal),
-                ),
-              ],
+            const SizedBox(width: 8),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Adlos Health',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    LocalSyncService.isDesktop
+                        ? 'Desktop-Viewer'
+                        : _selectedTab == 0
+                            ? 'Ernährung'
+                            : _selectedTab == 1
+                                ? 'Medizin'
+                                : _selectedTab == 2
+                                    ? 'Verlauf'
+                                    : 'Wochenplan',
+                    style: const TextStyle(fontSize: 11, color: Colors.white54, fontWeight: FontWeight.normal),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
-          if (_selectedTab == 0) ...[
+          if (LocalSyncService.isDesktop)
+            ValueListenableBuilder<SyncStatus>(
+              valueListenable: LocalSyncService.instance.statusNotifier,
+              builder: (context, status, _) {
+                if (!LocalSyncService.instance.isPaired) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.qr_code, color: Colors.black, size: 18),
+                      label: const Text(
+                        'Mit Smartphone koppeln',
+                        style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00D2FF),
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (context) => const DesktopSyncDialog(),
+                        );
+                      },
+                    ),
+                  );
+                }
+                Color color = const Color(0xFF10B981);
+                String label = 'Live synchron';
+                IconData icon = Icons.phonelink;
+                if (status == SyncStatus.syncing) {
+                  color = const Color(0xFF00D2FF);
+                  label = 'Synchronisiere...';
+                  icon = Icons.sync;
+                } else if (status == SyncStatus.connecting) {
+                  color = const Color(0xFFF59E0B);
+                  label = 'Suche Handy...';
+                  icon = Icons.sync;
+                } else if (status == SyncStatus.error) {
+                  color = Colors.redAccent;
+                  label = 'Offline';
+                  icon = Icons.phonelink_erase;
+                }
+                return InkWell(
+                  onTap: () {
+                    showDialog(
+                      context: context,
+                      builder: (context) => const DesktopSyncDialog(),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: color.withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 14, color: color),
+                        const SizedBox(width: 6),
+                        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          if (!LocalSyncService.isDesktop && _selectedTab == 0) ...[
             IconButton(
+              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.qr_code_scanner, color: Color(0xFF10B981)),
               tooltip: 'Barcode scannen',
               onPressed: _triggerBarcodeScan,
             ),
             IconButton(
+              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF)),
               tooltip: 'KI-Foto-Scan (Gemini / Mistral)',
               onPressed: _triggerAiScan,
             ),
           ],
-          if (_selectedTab == 3) ...[
+          if (!LocalSyncService.isDesktop && _selectedTab == 3) ...[
             IconButton(
+              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF)),
               tooltip: 'KI Essensplan erstellen',
               onPressed: () => _mealPlannerKey.currentState?.showAiPromptDialog(),
             ),
           ],
-          // Adlos Integration / Pairing Button
-          ValueListenableBuilder<List<AdlosContact>>(
-            valueListenable: AdlosBotService.instance.contactsNotifier,
-            builder: (context, contacts, _) {
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.qr_code_2, color: Color(0xFF6366F1)),
-                    tooltip: 'Adlos-Kopplung (QR-Code & Bot)',
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) => const AdlosPairingDialog(),
-                      );
-                    },
-                  ),
-                  if (contacts.isNotEmpty)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF10B981),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '${contacts.length}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
+          if (!LocalSyncService.isDesktop)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.laptop_chromebook, color: Color(0xFF00D2FF)),
+              tooltip: 'Desktop synchronisieren (WLAN)',
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (context) => const DesktopSyncDialog(),
+                );
+              },
+            ),
+          // Adlos Integration / Pairing Button (nur auf Mobile)
+          if (!LocalSyncService.isDesktop)
+            ValueListenableBuilder<List<AdlosContact>>(
+              valueListenable: AdlosBotService.instance.contactsNotifier,
+              builder: (context, contacts, _) {
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.qr_code_2, color: Color(0xFF6366F1)),
+                      tooltip: 'Adlos-Kopplung (QR-Code & Bot)',
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (context) => const AdlosPairingDialog(),
+                        );
+                      },
+                    ),
+                    if (contacts.isNotEmpty)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF10B981),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '${contacts.length}',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              );
-            },
-          ),
+                  ],
+                );
+              },
+            ),
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.settings_outlined, color: Colors.white70),
             tooltip: 'Einstellungen & KI-Keys',
             onPressed: _openSettingsDialog,
@@ -414,7 +573,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: const BoxDecoration(
                 color: Color(0xFF161722),
-                border: Border(bottom: BorderSide(color: Color(0xFF2A2D40), width: 0.5)),
+                border: Border(bottom: BorderSide(color: Color(0xFF2A2D40), width: 1.0)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -454,8 +613,8 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
               index: _selectedTab,
               children: [
                 FoodTrackerTab(key: _foodTabKey, dateKey: _dateDbKey),
-                MedicationTrackerTab(dateKey: _dateDbKey),
-                HistoryTab(currentDateKey: _dateDbKey),
+                MedicationTrackerTab(key: _medTabKey, dateKey: _dateDbKey),
+                HistoryTab(key: _historyTabKey, currentDateKey: _dateDbKey),
                 MealPlannerTab(key: _mealPlannerKey),
               ],
             ),
@@ -464,7 +623,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Color(0xFF2A2D40), width: 0.5)),
+          border: Border(top: BorderSide(color: Color(0xFF2A2D40), width: 1.0)),
         ),
         child: NavigationBar(
           selectedIndex: _selectedTab,
@@ -739,6 +898,11 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
     if (oldWidget.dateKey != widget.dateKey) {
       _loadEntries();
     }
+  }
+
+  /// Öffentliche Methode zum Neuladen bei Synchronisation
+  void reload() {
+    _loadEntries();
   }
 
   Future<void> _loadEntries() async {
@@ -1074,16 +1238,18 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                     '${mealCalories.toStringAsFixed(0)} kcal',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: accentColor),
                   ),
-                IconButton(
-                  icon: const Icon(Icons.star_rounded, size: 20, color: Color(0xFFFFC107)),
-                  tooltip: '$title aus Favoriten wählen',
-                  onPressed: () => _openFavoritesForMealType(mealType),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF00D2FF)),
-                  tooltip: '$title hinzufügen',
-                  onPressed: () => _openAddEditDialog(null, mealType),
-                ),
+                if (!LocalSyncService.isDesktop) ...[
+                  IconButton(
+                    icon: const Icon(Icons.star_rounded, size: 20, color: Color(0xFFFFC107)),
+                    tooltip: '$title aus Favoriten wählen',
+                    onPressed: () => _openFavoritesForMealType(mealType),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline, size: 20, color: Color(0xFF00D2FF)),
+                    tooltip: '$title hinzufügen',
+                    onPressed: () => _openAddEditDialog(null, mealType),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1107,7 +1273,40 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                 final item = mealEntries[idx];
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  onTap: LocalSyncService.isDesktop ? null : () => _openAddEditDialog(item),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          item.title,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (item.isAiEstimated) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00D2FF).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFF00D2FF).withValues(alpha: 0.4), width: 0.8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.auto_awesome, size: 10, color: Color(0xFF00D2FF)),
+                              SizedBox(width: 3),
+                              Text(
+                                'KI',
+                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF00D2FF)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                   subtitle: Text(
                     [
                       if (item.portion.isNotEmpty) item.portion,
@@ -1117,58 +1316,73 @@ class _FoodTrackerTabState extends State<FoodTrackerTab> {
                     ].join(' • '),
                     style: const TextStyle(fontSize: 12, color: Colors.white54),
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          item.isFavorite ? Icons.star : Icons.star_border,
-                          size: 20,
-                          color: item.isFavorite ? const Color(0xFFFFC107) : Colors.white38,
-                        ),
-                        tooltip: item.isFavorite ? 'Favorit entfernen' : 'Als Favorit markieren',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                        onPressed: () => _toggleFavorite(item),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${item.calories.toStringAsFixed(0)} kcal',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white70),
-                      ),
-                      const SizedBox(width: 4),
-                      PopupMenuButton<String>(
-                        icon: const Icon(Icons.more_vert, size: 18, color: Colors.white38),
-                        color: const Color(0xFF242638),
-                        onSelected: (val) {
-                          if (val == 'toggle_fav') _toggleFavorite(item);
-                          if (val == 'edit') _openAddEditDialog(item);
-                          if (val == 'delete') _deleteEntry(item);
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'toggle_fav',
-                            child: Row(
-                              children: [
-                                Icon(item.isFavorite ? Icons.star_border : Icons.star, size: 16, color: const Color(0xFFFFC107)),
-                                const SizedBox(width: 8),
-                                Text(item.isFavorite ? 'Aus Favoriten entfernen' : 'Als Favorit speichern'),
+                  trailing: LocalSyncService.isDesktop
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (item.isFavorite)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 6),
+                                child: Icon(Icons.star, size: 18, color: Color(0xFFFFC107)),
+                              ),
+                            Text(
+                              '${item.calories.toStringAsFixed(0)} kcal',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white70),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: Icon(
+                                item.isFavorite ? Icons.star : Icons.star_border,
+                                size: 20,
+                                color: item.isFavorite ? const Color(0xFFFFC107) : Colors.white38,
+                              ),
+                              tooltip: item.isFavorite ? 'Favorit entfernen' : 'Als Favorit markieren',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              onPressed: () => _toggleFavorite(item),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${item.calories.toStringAsFixed(0)} kcal',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white70),
+                            ),
+                            const SizedBox(width: 4),
+                            PopupMenuButton<String>(
+                              icon: const Icon(Icons.more_vert, size: 18, color: Colors.white38),
+                              color: const Color(0xFF242638),
+                              onSelected: (val) {
+                                if (val == 'toggle_fav') _toggleFavorite(item);
+                                if (val == 'edit') _openAddEditDialog(item);
+                                if (val == 'delete') _deleteEntry(item);
+                              },
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: 'toggle_fav',
+                                  child: Row(
+                                    children: [
+                                      Icon(item.isFavorite ? Icons.star_border : Icons.star, size: 16, color: const Color(0xFFFFC107)),
+                                      const SizedBox(width: 8),
+                                      Text(item.isFavorite ? 'Aus Favoriten entfernen' : 'Als Favorit speichern'),
+                                    ],
+                                  ),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Row(children: [Icon(Icons.edit, size: 16), SizedBox(width: 8), Text('Bearbeiten')]),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Row(children: [Icon(Icons.delete, size: 16, color: Colors.redAccent), SizedBox(width: 8), Text('Löschen', style: TextStyle(color: Colors.redAccent))]),
+                                ),
                               ],
                             ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'edit',
-                            child: Row(children: [Icon(Icons.edit, size: 16), SizedBox(width: 8), Text('Bearbeiten')]),
-                          ),
-                          const PopupMenuItem(
-                            value: 'delete',
-                            child: Row(children: [Icon(Icons.delete, size: 16, color: Colors.redAccent), SizedBox(width: 8), Text('Löschen', style: TextStyle(color: Colors.redAccent))]),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                          ],
+                        ),
                 );
               },
             ),
@@ -1212,6 +1426,8 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
 
   List<FoodDatabaseItem> _searchResults = [];
   bool _isSearchingDb = false;
+  bool _isEstimatingAi = false;
+  bool _isAiEstimated = false;
   Timer? _searchDebounce;
 
   double? _baseCaloriesPer100g;
@@ -1225,6 +1441,7 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
     if (widget.existingEntry != null) {
       final e = widget.existingEntry!;
       _isFavorite = e.isFavorite;
+      _isAiEstimated = e.isAiEstimated;
       _titleController.text = e.title;
       _portionController.text = e.portion;
       _caloriesController.text = e.calories > 0 ? e.calories.toStringAsFixed(0) : '';
@@ -1282,6 +1499,7 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
       _notesController.text = fav.notes;
       _selectedMealType = fav.mealType;
       _isFavorite = true;
+      _isAiEstimated = fav.isAiEstimated;
       _searchResults = [];
     });
   }
@@ -1471,6 +1689,7 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
       if (item.barcode.isNotEmpty) {
         _notesController.text = 'Barcode: ${item.barcode}';
       }
+      _isAiEstimated = false;
       _searchResults = [];
     });
   }
@@ -1569,7 +1788,10 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
           _carbsController.text = aiResult.carbs.toStringAsFixed(1);
           _fatController.text = aiResult.fat.toStringAsFixed(1);
           _selectedMealType = aiResult.mealType;
-          _notesController.text = aiResult.notes;
+          final notePrefix = '✨ KI-Schätzung (Foto)';
+          _notesController.text = aiResult.notes.isNotEmpty ? '$notePrefix: ${aiResult.notes}' : notePrefix;
+          _isAiEstimated = true;
+          _searchResults = [];
         });
       }
     } catch (e) {
@@ -1577,6 +1799,73 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(backgroundColor: Colors.redAccent, content: Text('Fehler bei der KI-Analyse: $e')),
+        );
+      }
+    }
+  }
+
+  void _estimateWithAi([String? customQuery]) async {
+    final query = (customQuery ?? _titleController.text).trim();
+    if (query.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bitte gib zuerst eine Speise oder ein Lebensmittel ein.')),
+      );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isEstimatingAi = true;
+      _searchResults = [];
+    });
+
+    try {
+      final aiResult = await AiNutritionService.analyzeFoodText(
+        query,
+        mealTypeHint: _selectedMealType,
+      );
+
+      if (!mounted) return;
+
+      final grams = _extractNumber(aiResult.portion) ?? 100.0;
+      final factor = grams > 0 ? (100.0 / grams) : 1.0;
+      _baseCaloriesPer100g = aiResult.calories * factor;
+      _baseProteinPer100g = aiResult.protein * factor;
+      _baseCarbsPer100g = aiResult.carbs * factor;
+      _baseFatPer100g = aiResult.fat * factor;
+
+      setState(() {
+        _titleController.text = aiResult.title;
+        _portionController.text = aiResult.portion.isNotEmpty ? aiResult.portion : '${grams.toStringAsFixed(0)}g';
+        _caloriesController.text = aiResult.calories.toStringAsFixed(0);
+        _proteinController.text = aiResult.protein.toStringAsFixed(1);
+        _carbsController.text = aiResult.carbs.toStringAsFixed(1);
+        _fatController.text = aiResult.fat.toStringAsFixed(1);
+        if (aiResult.mealType.isNotEmpty && ['breakfast', 'lunch', 'dinner', 'snack'].contains(aiResult.mealType)) {
+          _selectedMealType = aiResult.mealType;
+        }
+        final notePrefix = '✨ KI-Schätzung';
+        _notesController.text = aiResult.notes.isNotEmpty ? '$notePrefix: ${aiResult.notes}' : notePrefix;
+        _isAiEstimated = true;
+        _isEstimatingAi = false;
+        _searchResults = [];
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF10B981),
+          content: Text('Nährwerte für "${aiResult.title}" mit KI geschätzt!'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isEstimatingAi = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.redAccent,
+            content: Text('Fehler bei der KI-Berechnung: $e'),
+          ),
         );
       }
     }
@@ -1699,17 +1988,48 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
             TextField(
               controller: _titleController,
               autofocus: widget.existingEntry == null,
-              onChanged: _searchFoodDb,
+              onChanged: (val) {
+                _searchFoodDb(val);
+                if (val.trim().isEmpty) {
+                  setState(() => _isAiEstimated = false);
+                }
+              },
+              onSubmitted: (val) {
+                if (_searchResults.isEmpty && val.trim().isNotEmpty && !_isEstimatingAi) {
+                  _estimateWithAi(val);
+                }
+              },
               decoration: InputDecoration(
                 labelText: 'Bezeichnung / Lebensmittel suchen *',
-                hintText: 'z.B. Haferflocken mit Beeren, Banane...',
+                hintText: 'z.B. 3 Brote mit Leberwurst, Haferflocken...',
                 prefixIcon: const Icon(Icons.search, color: Color(0xFF00D2FF)),
-                suffixIcon: _isSearchingDb
+                suffixIcon: _isSearchingDb || _isEstimatingAi
                     ? const Padding(
                         padding: EdgeInsets.all(12),
-                        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00D2FF))),
                       )
-                    : null,
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_titleController.text.trim().isNotEmpty)
+                            IconButton(
+                              icon: const Icon(Icons.clear, size: 18, color: Colors.white38),
+                              tooltip: 'Text löschen',
+                              onPressed: () {
+                                _titleController.clear();
+                                setState(() {
+                                  _searchResults = [];
+                                  _isAiEstimated = false;
+                                });
+                              },
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF), size: 20),
+                            tooltip: 'Nährwerte mit KI schätzen',
+                            onPressed: _isEstimatingAi ? null : () => _estimateWithAi(),
+                          ),
+                        ],
+                      ),
                 filled: true,
                 fillColor: const Color(0xFF14151E),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -1750,6 +2070,18 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
                               ),
                               child: const Text('Favorit', style: TextStyle(fontSize: 9, color: Color(0xFFFFC107), fontWeight: FontWeight.bold)),
                             ),
+                            if (fav.isAiEstimated) ...[
+                              const SizedBox(width: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00D2FF).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: const Color(0xFF00D2FF).withValues(alpha: 0.4), width: 0.8),
+                                ),
+                                child: const Text('KI', style: TextStyle(fontSize: 9, color: Color(0xFF00D2FF), fontWeight: FontWeight.bold)),
+                              ),
+                            ],
                           ],
                         ),
                         subtitle: Text(
@@ -1776,6 +2108,86 @@ class _AddEditFoodModalState extends State<AddEditFoodModal> {
                         ),
                         onTap: () => _selectSearchResult(item),
                       ),
+                  ],
+                ),
+              ),
+            // KI-Vorschlag wenn nicht in lokaler Datenbank gefunden
+            if (_titleController.text.trim().length >= 2 &&
+                !_isSearchingDb &&
+                !_isEstimatingAi &&
+                _searchResults.isEmpty &&
+                _matchingFavorites.isEmpty)
+              Container(
+                margin: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B1D2C),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF00D2FF).withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF00D2FF).withValues(alpha: 0.15),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.auto_awesome, color: Color(0xFF00D2FF), size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Nicht in Datenbank gefunden',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Nährwerte für "${_titleController.text.trim()}" automatisch mit KI berechnen?',
+                            style: const TextStyle(fontSize: 11, color: Colors.white70),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00D2FF),
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () => _estimateWithAi(),
+                      icon: const Icon(Icons.auto_awesome, size: 14),
+                      label: const Text('KI-Berechnung', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+            // Anzeige, dass Eintrag mit KI geschätzt wurde
+            if (_isAiEstimated)
+              Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF00D2FF).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFF00D2FF).withValues(alpha: 0.35)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.auto_awesome, size: 16, color: Color(0xFF00D2FF)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Nährwerte wurden mit KI geschätzt (nicht aus lokaler Datenbank)',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF00D2FF)),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1938,6 +2350,11 @@ class _MedicationTrackerTabState extends State<MedicationTrackerTab> {
     }
   }
 
+  /// Öffentliche Methode zum Neuladen bei Synchronisation
+  void reload() {
+    _loadData();
+  }
+
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     final meds = await DatabaseHelper.instance.getActiveMedications();
@@ -2083,12 +2500,13 @@ class _MedicationTrackerTabState extends State<MedicationTrackerTab> {
                     ],
                   ),
                 ),
-                IconButton.filled(
-                  icon: const Icon(Icons.add, color: Colors.white),
-                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
-                  tooltip: 'Medikament anlegen',
-                  onPressed: () => _openAddEditMedDialog(),
-                ),
+                if (!LocalSyncService.isDesktop)
+                  IconButton.filled(
+                    icon: const Icon(Icons.add, color: Colors.white),
+                    style: IconButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
+                    tooltip: 'Medikament anlegen',
+                    onPressed: () => _openAddEditMedDialog(),
+                  ),
               ],
             ),
           ),
@@ -2149,20 +2567,21 @@ class _MedicationTrackerTabState extends State<MedicationTrackerTab> {
                         ],
                       ),
                     ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.qr_code, size: 16),
-                      label: Text(contacts.isEmpty ? 'Koppeln' : 'QR-Code'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF6366F1),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    if (!LocalSyncService.isDesktop)
+                      TextButton.icon(
+                        icon: const Icon(Icons.qr_code, size: 16),
+                        label: Text(contacts.isEmpty ? 'Koppeln' : 'QR-Code'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF6366F1),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        ),
+                        onPressed: () {
+                          showDialog(
+                            context: context,
+                            builder: (context) => const AdlosPairingDialog(),
+                          );
+                        },
                       ),
-                      onPressed: () {
-                        showDialog(
-                          context: context,
-                          builder: (context) => const AdlosPairingDialog(),
-                        );
-                      },
-                    ),
                   ],
                 ),
               );
@@ -2231,7 +2650,7 @@ class _MedicationTrackerTabState extends State<MedicationTrackerTab> {
                   value: isTaken,
                   activeColor: const Color(0xFF10B981),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                  onChanged: (val) => _toggleTaken(med),
+                  onChanged: LocalSyncService.isDesktop ? null : (val) => _toggleTaken(med),
                 ),
                 title: Text(
                   med.name,
@@ -2254,24 +2673,26 @@ class _MedicationTrackerTabState extends State<MedicationTrackerTab> {
                     color: isTaken ? const Color(0xFF10B981) : Colors.white54,
                   ),
                 ),
-                trailing: PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, size: 18, color: Colors.white38),
-                  color: const Color(0xFF242638),
-                  onSelected: (val) {
-                    if (val == 'edit') _openAddEditMedDialog(med);
-                    if (val == 'delete') _deleteMed(med);
-                  },
-                  itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: 'edit',
-                      child: Row(children: [Icon(Icons.edit, size: 16), SizedBox(width: 8), Text('Bearbeiten')]),
-                    ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(children: [Icon(Icons.delete, size: 16, color: Colors.redAccent), SizedBox(width: 8), Text('Löschen', style: TextStyle(color: Colors.redAccent))]),
-                    ),
-                  ],
-                ),
+                trailing: LocalSyncService.isDesktop
+                    ? null
+                    : PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, size: 18, color: Colors.white38),
+                        color: const Color(0xFF242638),
+                        onSelected: (val) {
+                          if (val == 'edit') _openAddEditMedDialog(med);
+                          if (val == 'delete') _deleteMed(med);
+                        },
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'edit',
+                            child: Row(children: [Icon(Icons.edit, size: 16), SizedBox(width: 8), Text('Bearbeiten')]),
+                          ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Row(children: [Icon(Icons.delete, size: 16, color: Colors.redAccent), SizedBox(width: 8), Text('Entfernen', style: TextStyle(color: Colors.redAccent))]),
+                          ),
+                        ],
+                      ),
               );
             },
           ),
@@ -2488,6 +2909,11 @@ class _HistoryTabState extends State<HistoryTab> {
   @override
   void initState() {
     super.initState();
+    _loadHistory();
+  }
+
+  /// Öffentliche Methode zum Neuladen bei Synchronisation
+  void reload() {
     _loadHistory();
   }
 
