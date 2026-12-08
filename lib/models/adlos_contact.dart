@@ -9,7 +9,7 @@ class AdlosContact {
     required this.id,
     required this.name,
     required this.roomKey,
-    this.serverUrl = 'https://pb.adlos.de',
+    this.serverUrl = '',
     required this.pairedAt,
   });
 
@@ -25,7 +25,7 @@ class AdlosContact {
         id: map['id']?.toString() ?? '',
         name: map['name']?.toString() ?? '',
         roomKey: map['roomKey']?.toString() ?? '',
-        serverUrl: map['serverUrl']?.toString() ?? 'https://pb.adlos.de',
+        serverUrl: map['serverUrl']?.toString() ?? '',
         pairedAt: map['pairedAt']?.toString() ?? '',
       );
 }

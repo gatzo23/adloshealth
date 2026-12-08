@@ -29,7 +29,7 @@ void main() {
       expect(data['action'], equals('adlos_contact'));
       expect(data['id'], equals('medikamente_bot'));
       expect(data['name'], equals('Medikamente'));
-      expect(data['home_server'], equals('https://pb.adlos.de'));
+      expect(data['home_server'], equals(AdlosBotService.defaultServerUrl));
     });
 
     test('AES-256-CBC Encryption and Decryption works with random room key', () {
@@ -48,7 +48,7 @@ void main() {
         id: 'user_123',
         name: 'Kai',
         roomKey: 'secret_key_base64url==',
-        serverUrl: 'https://pb.adlos.de',
+        serverUrl: 'https://your-pocketbase.example.com',
         pairedAt: '2026-09-03T19:00:00Z',
       );
 

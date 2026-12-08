@@ -17,7 +17,8 @@ class AdlosBotService {
 
   static const String defaultBotId = 'medikamente_bot';
   static const String defaultBotName = 'Medikamente';
-  static const String defaultServerUrl = 'https://pb.adlos.de';
+  static const String defaultServerUrl =
+      String.fromEnvironment('ADLOS_RELAY_URL', defaultValue: '');
 
   String botId = defaultBotId;
   String botName = defaultBotName;

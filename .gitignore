@@ -47,3 +47,9 @@ app.*.map.json
 /android/build/
 /android/.gradle/
 .gradle/
+
+# Local build secrets
+secrets.json
+.env
+.env.*
+!.env.example
